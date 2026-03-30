@@ -23,13 +23,48 @@
       border-bottom: 1px solid rgba(0,255,65,0.1);
       padding-bottom: 6px;
       margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .ws-badge {
+      font-size: 8px;
+      padding: 1px 6px;
+      border-radius: 2px;
+      letter-spacing: 0.1em;
+    }
+    .ws-connected { background: rgba(0,255,65,0.15); color: #00ff41; }
+    .ws-disconnected { background: rgba(255,50,50,0.15); color: #f55; }
+    .ws-connecting { background: rgba(255,165,0,0.15); color: orange; }
+    .toolbar {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+    .toolbar button {
+      font-family: "Fira Code", monospace;
+      font-size: 8px;
+      letter-spacing: 0.08em;
+      padding: 2px 6px;
+      border: 1px solid rgba(0,255,65,0.25);
+      background: transparent;
+      color: rgba(0,255,65,0.6);
+      cursor: pointer;
+      border-radius: 2px;
+      text-transform: uppercase;
+    }
+    .toolbar button:hover {
+      background: rgba(0,255,65,0.1);
+      color: #00ff41;
     }
     .job {
       border-left: 2px solid rgba(0,255,65,0.3);
       padding: 4px 8px;
       margin-bottom: 8px;
       background: rgba(0,255,65,0.03);
+      transition: border-color 0.3s;
     }
+    .job.flash { border-left-color: #00ff41; }
     .job .job-id { color: rgba(0,255,65,0.5); font-size: 9px; }
     .job .job-name { color: #00ff41; font-weight: 500; }
     .job .job-status {
@@ -50,8 +85,30 @@
       color: rgba(0,255,65,0.4);
       padding: 2px 0 2px 8px;
       border-left: 1px solid rgba(0,255,65,0.1);
+      transition: color 0.3s, border-color 0.3s;
     }
     .step.active { color: #00ff41; border-left-color: #00ff41; }
+    .step.done { color: rgba(0,120,255,0.6); }
+    .job-actions {
+      margin-top: 4px;
+      display: flex;
+      gap: 4px;
+    }
+    .job-actions button {
+      font-family: "Fira Code", monospace;
+      font-size: 7px;
+      padding: 1px 4px;
+      border: 1px solid rgba(0,255,65,0.2);
+      background: transparent;
+      color: rgba(0,255,65,0.4);
+      cursor: pointer;
+      border-radius: 2px;
+      text-transform: uppercase;
+    }
+    .job-actions button:hover {
+      background: rgba(0,255,65,0.08);
+      color: #00ff41;
+    }
     #msg-in {
       position: fixed;
       bottom: 4px;
@@ -63,43 +120,127 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .empty-state {
+      color: rgba(0,255,65,0.2);
+      text-align: center;
+      padding: 20px;
+      font-size: 10px;
+    }
   </style>
 </head>
 <body>
-  <h2 data-testid="agent-title">Orchestrator - Active Jobs</h2>
+  <h2 data-testid="agent-title">
+    <span>Orchestrator - Active Jobs</span>
+    <span id="ws-status" class="ws-badge ws-connecting" data-testid="ws-status">CONNECTING</span>
+  </h2>
+  <div class="toolbar" data-testid="agent-toolbar">
+    <button data-testid="btn-new-job" onclick="sendWS({type:'JOB_ACTION',action:'create'})">+ New Job</button>
+    <button data-testid="btn-clear-done" onclick="clearDone()">Clear Done</button>
+  </div>
   <div id="job-list" data-testid="job-list"></div>
-  <div id="msg-in" data-testid="agent-msg-in">Awaiting orchestrator events...</div>
+  <div id="msg-in" data-testid="agent-msg-in">Connecting to event bus...</div>
 
   <script>
-    // Sample state (replace with real orchestrator events)
-    let jobs = [
-      {
-        id: "JOB#01",
-        name: "Draft SAT Application",
-        status: "running",
-        steps: [
-          { name: "parse_instructions", state: "done" },
-          { name: "legal_research_step", state: "active" },
-          { name: "draft_documents",     state: "pending" },
-          { name: "review_documents",    state: "pending" },
-          { name: "stage_filing",        state: "pending" },
-        ],
-      },
-    ];
+    let jobs = [];
+    let ws = null;
+    let reconnectTimer = null;
+    const API_BASE = window.location.origin;
+
+    function getWsUrl() {
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      return proto + "//" + window.location.host + "/api/ws/events";
+    }
+
+    function connectWS() {
+      const badge = document.getElementById("ws-status");
+      badge.textContent = "CONNECTING";
+      badge.className = "ws-badge ws-connecting";
+
+      ws = new WebSocket(getWsUrl());
+
+      ws.onopen = () => {
+        badge.textContent = "LIVE";
+        badge.className = "ws-badge ws-connected";
+        document.getElementById("msg-in").textContent = "Connected to event bus";
+        notifyShell("AGENT_STATUS", { status: "LIVE" });
+      };
+
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        document.getElementById("msg-in").textContent = "[ws] " + msg.type;
+
+        switch (msg.type) {
+          case "INIT_JOBS":
+            jobs = msg.jobs || [];
+            render();
+            break;
+          case "JOB_UPDATE":
+            const idx = jobs.findIndex(j => j.id === msg.job.id);
+            if (idx >= 0) jobs[idx] = msg.job;
+            else jobs.push(msg.job);
+            render();
+            flashJob(msg.job.id);
+            notifyShell("AGENT_STATUS", { status: msg.job.status.toUpperCase() });
+            break;
+          case "JOB_CLEAR":
+            jobs = [];
+            render();
+            break;
+        }
+      };
+
+      ws.onclose = () => {
+        badge.textContent = "OFFLINE";
+        badge.className = "ws-badge ws-disconnected";
+        notifyShell("AGENT_STATUS", { status: "OFFLINE" });
+        reconnectTimer = setTimeout(connectWS, 3000);
+      };
+
+      ws.onerror = () => {
+        ws.close();
+      };
+    }
+
+    function sendWS(msg) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(msg));
+      }
+    }
+
+    function flashJob(jobId) {
+      const el = document.querySelector(`[data-job-id="${jobId}"]`);
+      if (el) {
+        el.classList.add("flash");
+        setTimeout(() => el.classList.remove("flash"), 600);
+      }
+    }
+
+    function clearDone() {
+      jobs = jobs.filter(j => j.status !== "done");
+      render();
+    }
 
     function render() {
       const list = document.getElementById("job-list");
+      if (jobs.length === 0) {
+        list.innerHTML = '<div class="empty-state">No active jobs</div>';
+        return;
+      }
       list.innerHTML = jobs.map(job => `
-        <div class="job" data-testid="job-item-${job.id}">
+        <div class="job" data-job-id="${job.id}" data-testid="job-item-${job.id}">
           <div class="job-id">${job.id}</div>
           <div class="job-name">${job.name}</div>
           <span class="job-status status-${job.status}">${job.status}</span>
           <div style="margin-top:6px;">
             ${job.steps.map(s => `
-              <div class="step ${s.state === "active" ? "active" : ""}">
-                ${s.state === "done" ? "done" : s.state === "active" ? ">" : "o"} ${s.name}
+              <div class="step ${s.state === "active" ? "active" : ""} ${s.state === "done" ? "done" : ""}">
+                ${s.state === "done" ? "[done]" : s.state === "active" ? "[>>]" : "[..]"} ${s.name}
               </div>
             `).join("")}
+          </div>
+          <div class="job-actions">
+            <button onclick="sendWS({type:'JOB_ACTION',action:'advance',job_id:'${job.id}'})" data-testid="advance-${job.id}">Advance</button>
+            <button onclick="sendWS({type:'JOB_ACTION',action:'reset',job_id:'${job.id}'})" data-testid="reset-${job.id}">Reset</button>
           </div>
         </div>
       `).join("");
@@ -107,14 +248,13 @@
 
     render();
 
-    // postMessage bridge
+    // postMessage bridge (from shell or other frames)
     window.addEventListener("message", (e) => {
       if (e.origin !== window.location.origin) return;
       const msg = e.data;
       if (!msg) return;
 
-      document.getElementById("msg-in").textContent =
-        `[${msg.from ?? "shell"}] ${msg.type}`;
+      document.getElementById("msg-in").textContent = `[${msg.from ?? "shell"}] ${msg.type}`;
 
       switch (msg.type) {
         case "JOB_UPDATE":
@@ -123,7 +263,6 @@
           else jobs.push(msg.job);
           render();
           break;
-
         case "JOB_CLEAR":
           jobs = [];
           render();
@@ -131,13 +270,15 @@
       }
     });
 
-    // Push status up to shell
     function notifyShell(type, payload = {}) {
       window.parent.postMessage(
         { type, from: "agent", ...payload },
         window.location.origin
       );
     }
+
+    // Connect on load
+    connectWS();
   </script>
 </body>
 </html>

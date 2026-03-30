@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Metrics Panel</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #080808;
+      color: #00ff41;
+      font-family: "Fira Code", monospace;
+      font-size: 10px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 8px;
+    }
+    h2 {
+      font-size: 9px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: rgba(0,255,65,0.4);
+      border-bottom: 1px solid rgba(0,255,65,0.1);
+      padding-bottom: 6px;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .ws-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-left: 6px;
+    }
+    .ws-dot.live { background: #00ff41; animation: pulse 2s infinite; }
+    .ws-dot.dead { background: #f55; }
+    @keyframes pulse {
+      0%,100% { opacity: 0.3; }
+      50% { opacity: 1; }
+    }
+    .gauge-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .gauge {
+      background: rgba(0,255,65,0.03);
+      border: 1px solid rgba(0,255,65,0.1);
+      border-radius: 4px;
+      padding: 6px 8px;
+    }
+    .gauge-label {
+      font-size: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: rgba(0,255,65,0.35);
+      margin-bottom: 3px;
+    }
+    .gauge-value {
+      font-size: 16px;
+      font-weight: 500;
+      color: #00ff41;
+    }
+    .gauge-bar {
+      margin-top: 4px;
+      height: 3px;
+      background: rgba(0,255,65,0.1);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .gauge-bar-fill {
+      height: 100%;
+      background: #00ff41;
+      border-radius: 2px;
+      transition: width 0.5s ease;
+    }
+    .gauge-bar-fill.warn { background: orange; }
+    .gauge-bar-fill.crit { background: #f55; }
+    .chart-area {
+      flex: 1;
+      min-height: 60px;
+      position: relative;
+      border: 1px solid rgba(0,255,65,0.08);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .chart-label {
+      font-size: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: rgba(0,255,65,0.3);
+      margin-bottom: 4px;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 2px 0;
+      border-bottom: 1px solid rgba(0,255,65,0.04);
+    }
+    .stat-label { color: rgba(0,255,65,0.35); }
+    .stat-val { color: rgba(0,255,65,0.7); }
+    .stats-section {
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <h2 data-testid="metrics-title">
+    <span>System Metrics</span>
+    <span id="ws-dot" class="ws-dot dead" data-testid="metrics-ws-dot"></span>
+  </h2>
+
+  <div class="gauge-grid" data-testid="gauge-grid">
+    <div class="gauge" data-testid="gauge-cpu">
+      <div class="gauge-label">CPU Usage</div>
+      <div class="gauge-value" id="cpu-val">--</div>
+      <div class="gauge-bar"><div class="gauge-bar-fill" id="cpu-bar" style="width:0%"></div></div>
+    </div>
+    <div class="gauge" data-testid="gauge-memory">
+      <div class="gauge-label">Memory</div>
+      <div class="gauge-value" id="mem-val">--</div>
+      <div class="gauge-bar"><div class="gauge-bar-fill" id="mem-bar" style="width:0%"></div></div>
+    </div>
+    <div class="gauge" data-testid="gauge-ws">
+      <div class="gauge-label">WS Clients</div>
+      <div class="gauge-value" id="ws-val">--</div>
+    </div>
+    <div class="gauge" data-testid="gauge-jobs">
+      <div class="gauge-label">Active Jobs</div>
+      <div class="gauge-value" id="jobs-val">--</div>
+    </div>
+  </div>
+
+  <div class="chart-label">CPU History (last 30 samples)</div>
+  <div class="chart-area" data-testid="cpu-chart">
+    <canvas id="cpu-canvas"></canvas>
+  </div>
+
+  <div class="stats-section" data-testid="extra-stats">
+    <div class="stat-row">
+      <span class="stat-label">Disk Usage</span>
+      <span class="stat-val" id="disk-val">--</span>
+    </div>
+    <div class="stat-row">
+      <span class="stat-label">Net Sent</span>
+      <span class="stat-val" id="net-sent-val">--</span>
+    </div>
+    <div class="stat-row">
+      <span class="stat-label">Net Recv</span>
+      <span class="stat-val" id="net-recv-val">--</span>
+    </div>
+    <div class="stat-row">
+      <span class="stat-label">Processes</span>
+      <span class="stat-val" id="proc-val">--</span>
+    </div>
+    <div class="stat-row">
+      <span class="stat-label">Log Count</span>
+      <span class="stat-val" id="log-count-val">--</span>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = window.location.origin;
+    let cpuHistory = [];
+    const MAX_HISTORY = 30;
+    let ws = null;
+
+    function barClass(pct) {
+      if (pct >= 85) return "crit";
+      if (pct >= 65) return "warn";
+      return "";
+    }
+
+    function updateGauges(data) {
+      const cpuPct = data.cpu_percent ?? 0;
+      const memPct = data.memory_percent ?? 0;
+
+      document.getElementById("cpu-val").textContent = cpuPct.toFixed(1) + "%";
+      const cpuBar = document.getElementById("cpu-bar");
+      cpuBar.style.width = cpuPct + "%";
+      cpuBar.className = "gauge-bar-fill " + barClass(cpuPct);
+
+      document.getElementById("mem-val").textContent = (data.memory_used_mb ?? "--") + "MB";
+      const memBar = document.getElementById("mem-bar");
+      memBar.style.width = memPct + "%";
+      memBar.className = "gauge-bar-fill " + barClass(memPct);
+
+      document.getElementById("ws-val").textContent = data.ws_connections ?? "--";
+      document.getElementById("jobs-val").textContent = data.job_count ?? "--";
+
+      if (data.disk_percent !== undefined) {
+        document.getElementById("disk-val").textContent = data.disk_percent + "%";
+      }
+      if (data.net_sent_kb !== undefined) {
+        document.getElementById("net-sent-val").textContent = formatKB(data.net_sent_kb);
+      }
+      if (data.net_recv_kb !== undefined) {
+        document.getElementById("net-recv-val").textContent = formatKB(data.net_recv_kb);
+      }
+      if (data.process_count !== undefined) {
+        document.getElementById("proc-val").textContent = data.process_count;
+      }
+      if (data.log_count !== undefined) {
+        document.getElementById("log-count-val").textContent = data.log_count;
+      }
+
+      // Update history
+      cpuHistory.push(cpuPct);
+      if (cpuHistory.length > MAX_HISTORY) cpuHistory.shift();
+      drawChart();
+    }
+
+    function formatKB(kb) {
+      if (kb > 1024 * 1024) return (kb / (1024 * 1024)).toFixed(1) + "GB";
+      if (kb > 1024) return (kb / 1024).toFixed(1) + "MB";
+      return kb + "KB";
+    }
+
+    // Canvas chart
+    const canvas = document.getElementById("cpu-canvas");
+    const ctx = canvas.getContext("2d");
+
+    function drawChart() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      canvas.width = rect.width * 2;
+      canvas.height = rect.height * 2;
+      ctx.scale(2, 2);
+      const w = rect.width;
+      const h = rect.height;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Grid lines
+      ctx.strokeStyle = "rgba(0,255,65,0.06)";
+      ctx.lineWidth = 0.5;
+      for (let i = 0; i <= 4; i++) {
+        const y = (h / 4) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+
+      if (cpuHistory.length < 2) return;
+
+      // Fill
+      const stepX = w / (MAX_HISTORY - 1);
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      cpuHistory.forEach((v, i) => {
+        const x = i * stepX;
+        const y = h - (v / 100) * h;
+        if (i === 0) ctx.lineTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.lineTo((cpuHistory.length - 1) * stepX, h);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(0,255,65,0.08)";
+      ctx.fill();
+
+      // Line
+      ctx.beginPath();
+      cpuHistory.forEach((v, i) => {
+        const x = i * stepX;
+        const y = h - (v / 100) * h;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = "#00ff41";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Current value dot
+      if (cpuHistory.length > 0) {
+        const lastX = (cpuHistory.length - 1) * stepX;
+        const lastY = h - (cpuHistory[cpuHistory.length - 1] / 100) * h;
+        ctx.beginPath();
+        ctx.arc(lastX, lastY, 3, 0, Math.PI * 2);
+        ctx.fillStyle = "#00ff41";
+        ctx.fill();
+      }
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+
+    // Fetch initial metrics
+    async function fetchMetrics() {
+      try {
+        const res = await fetch(API_BASE + "/api/metrics");
+        if (res.ok) {
+          const data = await res.json();
+          updateGauges(data);
+        }
+      } catch (e) {}
+    }
+
+    // Fetch history
+    async function fetchHistory() {
+      try {
+        const res = await fetch(API_BASE + "/api/metrics/history?limit=30");
+        if (res.ok) {
+          const data = await res.json();
+          cpuHistory = data.map(d => d.cpu_percent ?? 0);
+          drawChart();
+        }
+      } catch (e) {}
+    }
+
+    // WebSocket for live metrics
+    function connectWS() {
+      const dot = document.getElementById("ws-dot");
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(proto + "//" + window.location.host + "/api/ws/events");
+
+      ws.onopen = () => {
+        dot.className = "ws-dot live";
+      };
+
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.type === "METRICS") {
+          updateGauges(msg);
+        }
+      };
+
+      ws.onclose = () => {
+        dot.className = "ws-dot dead";
+        setTimeout(connectWS, 3000);
+      };
+
+      ws.onerror = () => ws.close();
+    }
+
+    fetchMetrics();
+    fetchHistory();
+    connectWS();
+
+    // Resize handler
+    window.addEventListener("resize", drawChart);
+  </script>
+</body>
+</html>

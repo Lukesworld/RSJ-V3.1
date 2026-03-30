@@ -32,6 +32,7 @@
     .line-output { color: rgba(0,255,65,0.8); }
     .line-error  { color: #f55; }
     .line-system { color: rgba(0,255,65,0.3); font-style: italic; }
+    .line-api    { color: rgba(0,180,255,0.8); }
     #input-row {
       display: flex;
       align-items: center;
@@ -57,6 +58,14 @@
       caret-color: #00ff41;
     }
     #terminal-input::placeholder { color: rgba(0,255,65,0.2); }
+    .spinner {
+      display: inline-block;
+      animation: spin 0.6s linear infinite;
+    }
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
   </style>
 </head>
 <body>
@@ -77,48 +86,32 @@
   <script>
     const terminalOutput = document.getElementById("terminal-output");
     const terminalInput  = document.getElementById("terminal-input");
+    const API_BASE = window.location.origin;
 
     const BOOT_LINES = [
-      { text: "[BOOT] RSJ-V3 Kernel Terminal v3.0.1", cls: "line-system" },
+      { text: "[BOOT] RSJ-V3 Kernel Terminal v3.1.0", cls: "line-system" },
       { text: "[BOOT] Secure shell initialized", cls: "line-system" },
       { text: "[BOOT] postMessage bridge active", cls: "line-system" },
+      { text: "[BOOT] Backend API connected", cls: "line-system" },
       { text: "[READY] Type 'help' for available commands", cls: "line-system" },
       { text: "", cls: "line-system" },
     ];
 
-    const COMMANDS = {
-      help: () => [
-        "Available commands:",
-        "  help        Show this help",
-        "  status      Kernel status report",
-        "  clear       Clear terminal output",
-        "  ping        Test inter-frame messaging",
-        "  jobs        Request job list from agent",
-        "  echo [msg]  Echo a message",
-        "  version     Show version info",
-      ].join("\n"),
-      status: () => [
-        "KERNEL STATUS:",
-        "  State:    ONLINE",
-        "  Uptime:   " + formatUptime(),
-        "  Frames:   3 registered",
-        "  SW:       active",
-        "  Memory:   " + (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1024 / 1024) + "MB" : "N/A"),
-      ].join("\n"),
+    // Local-only commands (no API call needed)
+    const LOCAL_COMMANDS = {
       clear: () => { terminalOutput.innerHTML = ""; return null; },
       ping: () => {
         notifyShell("TERMINAL_STATUS", { status: "PING" });
         return "[SENT] TERMINAL_STATUS -> shell (PING)";
       },
-      jobs: () => {
-        window.parent.postMessage(
-          { type: "SHELL_CMD", cmd: "status", from: "terminal", target: "agent" },
-          window.location.origin
-        );
-        return "[SENT] Requesting job state from agent frame...";
-      },
-      version: () => "RSJ-V3 Kernel Terminal v3.0.1\nBuild: 2026-01-15\nRuntime: Browser/PWA",
     };
+
+    // Commands that hit the backend API
+    const API_COMMANDS = [
+      "help", "status", "jobs", "logs", "metrics",
+      "advance", "reset", "newjob", "ws-status",
+      "echo", "version", "ping",
+    ];
 
     const startTime = Date.now();
     function formatUptime() {
@@ -137,6 +130,10 @@
       terminalOutput.scrollTop = terminalOutput.scrollHeight;
     }
 
+    function appendLines(lines, cls = "line-api") {
+      lines.forEach(l => appendLine(l, cls));
+    }
+
     // Boot sequence
     BOOT_LINES.forEach((l, i) => {
       setTimeout(() => appendLine(l.text, l.cls), i * 80);
@@ -145,32 +142,58 @@
     // Command history
     let history = [];
     let historyIdx = -1;
+    let executing = false;
 
-    terminalInput.addEventListener("keydown", (e) => {
+    async function executeCommand(raw) {
+      const parts = raw.split(/\s+/);
+      const cmd = parts[0].toLowerCase();
+      const args = parts.slice(1).join(" ");
+
+      appendLine("rsj-v3:~$ " + raw, "line-prompt");
+
+      // Handle local-only commands
+      if (LOCAL_COMMANDS[cmd]) {
+        const result = LOCAL_COMMANDS[cmd](args);
+        if (result !== null && result !== undefined) appendLine(result);
+        notifyShell("TERMINAL_STATUS", { status: "ACTIVE" });
+        return;
+      }
+
+      // Send to backend API
+      executing = true;
+      notifyShell("TERMINAL_STATUS", { status: "BUSY" });
+
+      try {
+        const res = await fetch(API_BASE + "/api/terminal/exec", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ command: cmd, args: args }),
+        });
+
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const data = await res.json();
+        const cls = data.error ? "line-error" : "line-api";
+        if (data.output) {
+          appendLines(data.output, cls);
+        }
+      } catch (err) {
+        appendLine(`[ERROR] Backend unreachable: ${err.message}`, "line-error");
+      }
+
+      executing = false;
+      notifyShell("TERMINAL_STATUS", { status: "ACTIVE" });
+    }
+
+    terminalInput.addEventListener("keydown", async (e) => {
       if (e.key === "Enter") {
         const raw = terminalInput.value.trim();
         terminalInput.value = "";
-        if (!raw) return;
+        if (!raw || executing) return;
 
         history.unshift(raw);
         historyIdx = -1;
-
-        appendLine("rsj-v3:~$ " + raw, "line-prompt");
-
-        const parts = raw.split(/\s+/);
-        const cmd = parts[0].toLowerCase();
-        const args = parts.slice(1).join(" ");
-
-        if (cmd === "echo") {
-          appendLine(args || "");
-        } else if (COMMANDS[cmd]) {
-          const result = COMMANDS[cmd](args);
-          if (result !== null && result !== undefined) appendLine(result);
-        } else {
-          appendLine(`command not found: ${cmd}`, "line-error");
-        }
-
-        notifyShell("TERMINAL_STATUS", { status: "ACTIVE" });
+        await executeCommand(raw);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         if (historyIdx < history.length - 1) {
@@ -197,8 +220,7 @@
 
       switch (msg.type) {
         case "EXEC":
-          terminalInput.value = msg.cmd;
-          terminalInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+          executeCommand(msg.cmd);
           break;
         case "CLEAR":
           terminalOutput.innerHTML = "";
@@ -206,7 +228,6 @@
       }
     });
 
-    // Notify shell of status changes
     function notifyShell(type, payload = {}) {
       window.parent.postMessage(
         { type, from: "terminal", ...payload },
@@ -214,7 +235,6 @@
       );
     }
 
-    // Initial status notification
     setTimeout(() => notifyShell("TERMINAL_STATUS", { status: "ACTIVE" }), 500);
   </script>
 </body>

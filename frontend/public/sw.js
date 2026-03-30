@@ -1,10 +1,12 @@
-const CACHE_NAME = "rsj-v3-v1";
+const CACHE_NAME = "rsj-v3-v2";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
   "/manifest.json",
   "/frames/terminal.html",
   "/frames/agent.html",
+  "/frames/logs.html",
+  "/frames/metrics.html",
   "https://cdn.tailwindcss.com",
   "https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400;500&display=swap"
 ];

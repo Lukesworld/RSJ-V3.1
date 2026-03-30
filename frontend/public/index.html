@@ -160,7 +160,7 @@
       <!-- Plug-in slot: easily swap src for a third frame -->
       <div id="pane-extra" class="pane" data-testid="pane-extra" style="flex:1; min-height:80px;">
         <div class="pane-header">
-          <span><span class="dot"></span>Matter Pipeline</span>
+          <span><span class="dot"></span><span id="extra-pane-label">Logs</span></span>
           <button id="swap-btn" data-testid="swap-frame-btn"
             style="font-size:8px;letter-spacing:0.1em;padding:2px 6px;
                    border:1px solid rgba(0,255,65,0.3);background:transparent;
@@ -171,10 +171,10 @@
         <iframe
           id="frame-extra"
           data-testid="frame-extra"
-          src="about:blank"
+          src="/frames/logs.html"
           title="Extra Panel"
           sandbox="allow-scripts allow-same-origin"
-          loading="lazy">
+          loading="eager">
         </iframe>
       </div>
 
@@ -337,15 +337,17 @@
     })();
 
     // Swap frame slot
-    const SWAP_SRCS = [
-      "about:blank",
-      "/frames/agent.html",
-      "/frames/terminal.html",
+    const SWAP_FRAMES = [
+      { src: "/frames/logs.html", label: "Logs" },
+      { src: "/frames/metrics.html", label: "Metrics" },
+      { src: "/frames/agent.html", label: "Agent Mirror" },
+      { src: "/frames/terminal.html", label: "Terminal Mirror" },
     ];
     let swapIdx = 0;
     document.getElementById("swap-btn").addEventListener("click", () => {
-      swapIdx = (swapIdx + 1) % SWAP_SRCS.length;
-      document.getElementById("frame-extra").src = SWAP_SRCS[swapIdx];
+      swapIdx = (swapIdx + 1) % SWAP_FRAMES.length;
+      document.getElementById("frame-extra").src = SWAP_FRAMES[swapIdx].src;
+      document.getElementById("extra-pane-label").textContent = SWAP_FRAMES[swapIdx].label;
     });
   </script>
 </body>
