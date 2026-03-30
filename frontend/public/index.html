@@ -306,6 +306,36 @@
       });
     })();
 
+    // Draggable vertical divider
+    (function () {
+      const div   = document.getElementById("div-v");
+      const top   = document.getElementById("pane-agent");
+      let dragging = false, startY = 0, startFlex = 0;
+
+      div.addEventListener("mousedown", (e) => {
+        dragging = true;
+        startY = e.clientY;
+        startFlex = parseFloat(getComputedStyle(top).flexGrow) || 3;
+        document.body.style.cursor = "row-resize";
+        document.body.style.userSelect = "none";
+      });
+
+      document.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const dy = e.clientY - startY;
+        const parentH = top.parentElement.clientHeight;
+        const newFlex = Math.max(0.5, startFlex + dy / parentH * 4);
+        top.style.flex = newFlex;
+      });
+
+      document.addEventListener("mouseup", () => {
+        if (!dragging) return;
+        dragging = false;
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      });
+    })();
+
     // Swap frame slot
     const SWAP_SRCS = [
       "about:blank",
