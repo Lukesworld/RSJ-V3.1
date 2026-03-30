@@ -1,2 +1,6 @@
 bin
 *.swp
+-e 
+# Environment files
+*.env
+*.env.*
