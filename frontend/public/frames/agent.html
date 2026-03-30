@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Agent Monitor</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #080808;
+      color: #00ff41;
+      font-family: "Fira Code", monospace;
+      font-size: 11px;
+      padding: 10px;
+      overflow-y: auto;
+      height: 100vh;
+    }
+    h2 {
+      font-size: 9px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: rgba(0,255,65,0.4);
+      border-bottom: 1px solid rgba(0,255,65,0.1);
+      padding-bottom: 6px;
+      margin-bottom: 10px;
+    }
+    .job {
+      border-left: 2px solid rgba(0,255,65,0.3);
+      padding: 4px 8px;
+      margin-bottom: 8px;
+      background: rgba(0,255,65,0.03);
+    }
+    .job .job-id { color: rgba(0,255,65,0.5); font-size: 9px; }
+    .job .job-name { color: #00ff41; font-weight: 500; }
+    .job .job-status {
+      display: inline-block;
+      font-size: 8px;
+      padding: 1px 5px;
+      border-radius: 2px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-top: 3px;
+    }
+    .status-running { background: rgba(0,255,65,0.15); color: #00ff41; }
+    .status-pending { background: rgba(255,165,0,0.15); color: orange; }
+    .status-done    { background: rgba(0,120,255,0.15); color: #4af; }
+    .status-error   { background: rgba(255,50,50,0.15); color: #f55; }
+    .step {
+      font-size: 9px;
+      color: rgba(0,255,65,0.4);
+      padding: 2px 0 2px 8px;
+      border-left: 1px solid rgba(0,255,65,0.1);
+    }
+    .step.active { color: #00ff41; border-left-color: #00ff41; }
+    #msg-in {
+      position: fixed;
+      bottom: 4px;
+      left: 4px;
+      font-size: 8px;
+      color: rgba(0,255,65,0.3);
+      max-width: 90%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  </style>
+</head>
+<body>
+  <h2 data-testid="agent-title">Orchestrator - Active Jobs</h2>
+  <div id="job-list" data-testid="job-list"></div>
+  <div id="msg-in" data-testid="agent-msg-in">Awaiting orchestrator events...</div>
+
+  <script>
+    // Sample state (replace with real orchestrator events)
+    let jobs = [
+      {
+        id: "JOB#01",
+        name: "Draft SAT Application",
+        status: "running",
+        steps: [
+          { name: "parse_instructions", state: "done" },
+          { name: "legal_research_step", state: "active" },
+          { name: "draft_documents",     state: "pending" },
+          { name: "review_documents",    state: "pending" },
+          { name: "stage_filing",        state: "pending" },
+        ],
+      },
+    ];
+
+    function render() {
+      const list = document.getElementById("job-list");
+      list.innerHTML = jobs.map(job => `
+        <div class="job" data-testid="job-item-${job.id}">
+          <div class="job-id">${job.id}</div>
+          <div class="job-name">${job.name}</div>
+          <span class="job-status status-${job.status}">${job.status}</span>
+          <div style="margin-top:6px;">
+            ${job.steps.map(s => `
+              <div class="step ${s.state === "active" ? "active" : ""}">
+                ${s.state === "done" ? "done" : s.state === "active" ? ">" : "o"} ${s.name}
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `).join("");
+    }
+
+    render();
+
+    // postMessage bridge
+    window.addEventListener("message", (e) => {
+      if (e.origin !== window.location.origin) return;
+      const msg = e.data;
+      if (!msg) return;
+
+      document.getElementById("msg-in").textContent =
+        `[${msg.from ?? "shell"}] ${msg.type}`;
+
+      switch (msg.type) {
+        case "JOB_UPDATE":
+          const idx = jobs.findIndex(j => j.id === msg.job.id);
+          if (idx >= 0) jobs[idx] = msg.job;
+          else jobs.push(msg.job);
+          render();
+          break;
+
+        case "JOB_CLEAR":
+          jobs = [];
+          render();
+          break;
+      }
+    });
+
+    // Push status up to shell
+    function notifyShell(type, payload = {}) {
+      window.parent.postMessage(
+        { type, from: "agent", ...payload },
+        window.location.origin
+      );
+    }
+  </script>
+</body>
+</html>

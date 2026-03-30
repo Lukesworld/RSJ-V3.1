@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Kernel Terminal</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400;500&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0a0a0a;
+      color: #00ff41;
+      font-family: "Fira Code", monospace;
+      font-size: 12px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #terminal-output {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      line-height: 1.6;
+    }
+    #terminal-output::-webkit-scrollbar { width: 4px; }
+    #terminal-output::-webkit-scrollbar-track { background: transparent; }
+    #terminal-output::-webkit-scrollbar-thumb { background: rgba(0,255,65,0.2); border-radius: 2px; }
+    .line { margin-bottom: 2px; }
+    .line-prompt { color: rgba(0,255,65,0.6); }
+    .line-output { color: rgba(0,255,65,0.8); }
+    .line-error  { color: #f55; }
+    .line-system { color: rgba(0,255,65,0.3); font-style: italic; }
+    #input-row {
+      display: flex;
+      align-items: center;
+      padding: 6px 10px;
+      border-top: 1px solid rgba(0,255,65,0.15);
+      background: rgba(0,255,65,0.02);
+      flex-shrink: 0;
+    }
+    #input-row .prompt-label {
+      color: rgba(0,255,65,0.5);
+      margin-right: 6px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    #terminal-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #00ff41;
+      font-family: "Fira Code", monospace;
+      font-size: 12px;
+      caret-color: #00ff41;
+    }
+    #terminal-input::placeholder { color: rgba(0,255,65,0.2); }
+  </style>
+</head>
+<body>
+  <div id="terminal-output" data-testid="terminal-output"></div>
+  <div id="input-row">
+    <span class="prompt-label" data-testid="terminal-prompt">rsj-v3:~$</span>
+    <input
+      id="terminal-input"
+      data-testid="terminal-input"
+      type="text"
+      placeholder="type a command..."
+      autocomplete="off"
+      spellcheck="false"
+      autofocus
+    />
+  </div>
+
+  <script>
+    const terminalOutput = document.getElementById("terminal-output");
+    const terminalInput  = document.getElementById("terminal-input");
+
+    const BOOT_LINES = [
+      { text: "[BOOT] RSJ-V3 Kernel Terminal v3.0.1", cls: "line-system" },
+      { text: "[BOOT] Secure shell initialized", cls: "line-system" },
+      { text: "[BOOT] postMessage bridge active", cls: "line-system" },
+      { text: "[READY] Type 'help' for available commands", cls: "line-system" },
+      { text: "", cls: "line-system" },
+    ];
+
+    const COMMANDS = {
+      help: () => [
+        "Available commands:",
+        "  help        Show this help",
+        "  status      Kernel status report",
+        "  clear       Clear terminal output",
+        "  ping        Test inter-frame messaging",
+        "  jobs        Request job list from agent",
+        "  echo [msg]  Echo a message",
+        "  version     Show version info",
+      ].join("\n"),
+      status: () => [
+        "KERNEL STATUS:",
+        "  State:    ONLINE",
+        "  Uptime:   " + formatUptime(),
+        "  Frames:   3 registered",
+        "  SW:       active",
+        "  Memory:   " + (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1024 / 1024) + "MB" : "N/A"),
+      ].join("\n"),
+      clear: () => { terminalOutput.innerHTML = ""; return null; },
+      ping: () => {
+        notifyShell("TERMINAL_STATUS", { status: "PING" });
+        return "[SENT] TERMINAL_STATUS -> shell (PING)";
+      },
+      jobs: () => {
+        window.parent.postMessage(
+          { type: "SHELL_CMD", cmd: "status", from: "terminal", target: "agent" },
+          window.location.origin
+        );
+        return "[SENT] Requesting job state from agent frame...";
+      },
+      version: () => "RSJ-V3 Kernel Terminal v3.0.1\nBuild: 2026-01-15\nRuntime: Browser/PWA",
+    };
+
+    const startTime = Date.now();
+    function formatUptime() {
+      const s = Math.floor((Date.now() - startTime) / 1000);
+      const m = Math.floor(s / 60);
+      const h = Math.floor(m / 60);
+      return `${h}h ${m % 60}m ${s % 60}s`;
+    }
+
+    function appendLine(text, cls = "line-output") {
+      if (text === null) return;
+      const div = document.createElement("div");
+      div.className = "line " + cls;
+      div.textContent = text;
+      terminalOutput.appendChild(div);
+      terminalOutput.scrollTop = terminalOutput.scrollHeight;
+    }
+
+    // Boot sequence
+    BOOT_LINES.forEach((l, i) => {
+      setTimeout(() => appendLine(l.text, l.cls), i * 80);
+    });
+
+    // Command history
+    let history = [];
+    let historyIdx = -1;
+
+    terminalInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const raw = terminalInput.value.trim();
+        terminalInput.value = "";
+        if (!raw) return;
+
+        history.unshift(raw);
+        historyIdx = -1;
+
+        appendLine("rsj-v3:~$ " + raw, "line-prompt");
+
+        const parts = raw.split(/\s+/);
+        const cmd = parts[0].toLowerCase();
+        const args = parts.slice(1).join(" ");
+
+        if (cmd === "echo") {
+          appendLine(args || "");
+        } else if (COMMANDS[cmd]) {
+          const result = COMMANDS[cmd](args);
+          if (result !== null && result !== undefined) appendLine(result);
+        } else {
+          appendLine(`command not found: ${cmd}`, "line-error");
+        }
+
+        notifyShell("TERMINAL_STATUS", { status: "ACTIVE" });
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (historyIdx < history.length - 1) {
+          historyIdx++;
+          terminalInput.value = history[historyIdx];
+        }
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (historyIdx > 0) {
+          historyIdx--;
+          terminalInput.value = history[historyIdx];
+        } else {
+          historyIdx = -1;
+          terminalInput.value = "";
+        }
+      }
+    });
+
+    // postMessage bridge
+    window.addEventListener("message", (e) => {
+      if (e.origin !== window.location.origin) return;
+      const msg = e.data;
+      if (!msg) return;
+
+      switch (msg.type) {
+        case "EXEC":
+          terminalInput.value = msg.cmd;
+          terminalInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+          break;
+        case "CLEAR":
+          terminalOutput.innerHTML = "";
+          break;
+      }
+    });
+
+    // Notify shell of status changes
+    function notifyShell(type, payload = {}) {
+      window.parent.postMessage(
+        { type, from: "terminal", ...payload },
+        window.location.origin
+      );
+    }
+
+    // Initial status notification
+    setTimeout(() => notifyShell("TERMINAL_STATUS", { status: "ACTIVE" }), 500);
+  </script>
+</body>
+</html>

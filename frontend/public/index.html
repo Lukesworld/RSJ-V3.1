@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RSJ-V3 Kernel Interface</title>
+  <link rel="manifest" href="%PUBLIC_URL%/manifest.json">
+  <meta name="theme-color" content="#00ff41">
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400;500&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { mono: ['"Fira Code"', "monospace"] },
+          colors: { matrix: "#00ff41" }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      background: #050505;
+      color: #00ff41;
+      font-family: "Fira Code", monospace;
+      margin: 0;
+      height: 100vh;
+      overflow: hidden;
+    }
+    iframe {
+      border: none;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      display: block;
+    }
+    .pane {
+      background: rgba(15,15,15,0.9);
+      border: 1px solid rgba(0,255,65,0.2);
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .pane-header {
+      background: rgba(0,255,65,0.05);
+      border-bottom: 1px solid rgba(0,255,65,0.15);
+      padding: 4px 10px;
+      font-size: 9px;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: rgba(0,255,65,0.5);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .pane-header .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #00ff41;
+      display: inline-block;
+      margin-right: 6px;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%,100% { opacity: 0.3; }
+      50% { opacity: 1; }
+    }
+    .pane iframe { flex: 1; }
+    .scanline {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: repeating-linear-gradient(
+        to bottom,
+        transparent 0px,
+        transparent 3px,
+        rgba(0,255,65,0.02) 3px,
+        rgba(0,255,65,0.02) 4px
+      );
+    }
+    .divider-h {
+      width: 6px;
+      background: transparent;
+      cursor: col-resize;
+      transition: background 0.2s;
+      flex-shrink: 0;
+    }
+    .divider-h:hover { background: rgba(0,255,65,0.2); }
+    .divider-v {
+      height: 6px;
+      background: transparent;
+      cursor: row-resize;
+      transition: background 0.2s;
+      flex-shrink: 0;
+    }
+    .divider-v:hover { background: rgba(0,255,65,0.2); }
+    #root { display: none; }
+  </style>
+</head>
+<body>
+  <div class="scanline"></div>
+
+  <!-- Top status bar -->
+  <div data-testid="top-status-bar" style="height:28px; padding:0 12px; display:flex; align-items:center; justify-content:space-between;
+              font-size:9px; letter-spacing:0.15em; border-bottom:1px solid rgba(0,255,65,0.1);
+              text-transform:uppercase; color:rgba(0,255,65,0.5);">
+    <span><span class="dot" style="width:6px;height:6px;border-radius:50%;background:#00ff41;display:inline-block;margin-right:6px;animation:pulse 2s infinite;"></span>RSJ-V3 KERNEL INTERFACE</span>
+    <span id="shell-status" data-testid="shell-status">PWA: LOADING</span>
+    <span id="shell-clock" data-testid="shell-clock"></span>
+  </div>
+
+  <!-- Main layout: left column (terminal) + right column (agent + extra) -->
+  <div id="main-grid" data-testid="main-grid" style="height:calc(100vh - 28px - 22px); display:flex; gap:0; padding:6px;">
+
+    <!-- LEFT: Terminal frame -->
+    <div id="pane-terminal" class="pane" data-testid="pane-terminal" style="flex:2; min-width:200px;">
+      <div class="pane-header">
+        <span><span class="dot"></span>TTY0 - Kernel Terminal</span>
+        <span id="pane-terminal-status" data-testid="pane-terminal-status">ACTIVE</span>
+      </div>
+      <iframe
+        id="frame-terminal"
+        data-testid="frame-terminal"
+        src="/frames/terminal.html"
+        title="Kernel Terminal"
+        sandbox="allow-scripts allow-same-origin allow-forms"
+        loading="eager">
+      </iframe>
+    </div>
+
+    <div class="divider-h" id="div-h" data-testid="divider-horizontal"></div>
+
+    <!-- RIGHT column -->
+    <div style="flex:1; min-width:180px; display:flex; flex-direction:column; gap:6px;">
+
+      <!-- Agent / Orchestrator monitor -->
+      <div id="pane-agent" class="pane" data-testid="pane-agent" style="flex:3; min-height:100px;">
+        <div class="pane-header">
+          <span><span class="dot"></span>Agent Orchestrator</span>
+          <span id="pane-agent-status" data-testid="pane-agent-status">STANDBY</span>
+        </div>
+        <iframe
+          id="frame-agent"
+          data-testid="frame-agent"
+          src="/frames/agent.html"
+          title="Agent Monitor"
+          sandbox="allow-scripts allow-same-origin"
+          loading="eager">
+        </iframe>
+      </div>
+
+      <div class="divider-v" id="div-v" data-testid="divider-vertical"></div>
+
+      <!-- Plug-in slot: easily swap src for a third frame -->
+      <div id="pane-extra" class="pane" data-testid="pane-extra" style="flex:1; min-height:80px;">
+        <div class="pane-header">
+          <span><span class="dot"></span>Matter Pipeline</span>
+          <button id="swap-btn" data-testid="swap-frame-btn"
+            style="font-size:8px;letter-spacing:0.1em;padding:2px 6px;
+                   border:1px solid rgba(0,255,65,0.3);background:transparent;
+                   color:rgba(0,255,65,0.6);cursor:pointer;border-radius:3px;">
+            SWAP FRAME
+          </button>
+        </div>
+        <iframe
+          id="frame-extra"
+          data-testid="frame-extra"
+          src="about:blank"
+          title="Extra Panel"
+          sandbox="allow-scripts allow-same-origin"
+          loading="lazy">
+        </iframe>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Bottom status bar -->
+  <div data-testid="bottom-status-bar" style="height:22px; padding:0 12px; display:flex; align-items:center; justify-content:space-between;
+              font-size:9px; letter-spacing:0.1em; border-top:1px solid rgba(0,255,65,0.1);
+              color:rgba(0,255,65,0.35); text-transform:uppercase;">
+    <span>SECURE - SAME-ORIGIN SW SCOPE</span>
+    <span id="msg-log" data-testid="msg-log">No messages</span>
+    <span id="pwa-install-hint" data-testid="pwa-install-hint" style="display:none; cursor:pointer; color:rgba(0,255,65,0.6);">
+      Install PWA
+    </span>
+  </div>
+
+  <!-- React root (hidden, App returns null) -->
+  <div id="root"></div>
+
+  <script>
+    // PWA Registration
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" })
+        .then(() => {
+          document.getElementById("shell-status").textContent = "PWA: ONLINE";
+        })
+        .catch((err) => {
+          document.getElementById("shell-status").textContent = "SW: FAILED";
+          console.error("SW registration failed:", err);
+        });
+    }
+
+    // Install prompt
+    let deferredInstall = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstall = e;
+      document.getElementById("pwa-install-hint").style.display = "inline";
+    });
+    document.getElementById("pwa-install-hint").addEventListener("click", () => {
+      if (deferredInstall) {
+        deferredInstall.prompt();
+        deferredInstall = null;
+        document.getElementById("pwa-install-hint").style.display = "none";
+      }
+    });
+
+    // Clock
+    function updateClock() {
+      const now = new Date();
+      document.getElementById("shell-clock").textContent =
+        now.toLocaleTimeString("en-AU", { hour12: false });
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    // Inter-frame message broker
+    const FRAMES = {
+      terminal: document.getElementById("frame-terminal"),
+      agent:    document.getElementById("frame-agent"),
+      extra:    document.getElementById("frame-extra"),
+    };
+
+    const msgLog = document.getElementById("msg-log");
+
+    window.addEventListener("message", (e) => {
+      if (e.origin !== window.location.origin) return;
+
+      const msg = e.data;
+      if (!msg || !msg.type) return;
+
+      msgLog.textContent = "[" + (msg.from ?? "frame") + "] " + msg.type;
+
+      const target = msg.target;
+      Object.entries(FRAMES).forEach(([name, frame]) => {
+        if (!target || target === name) {
+          try {
+            frame.contentWindow?.postMessage(msg, window.location.origin);
+          } catch (_) {}
+        }
+      });
+
+      switch (msg.type) {
+        case "AGENT_STATUS":
+          document.getElementById("pane-agent-status").textContent =
+            msg.status ?? "UNKNOWN";
+          break;
+        case "TERMINAL_STATUS":
+          document.getElementById("pane-terminal-status").textContent =
+            msg.status ?? "UNKNOWN";
+          break;
+        case "SHELL_CMD":
+          FRAMES.terminal.contentWindow?.postMessage(
+            { type: "EXEC", cmd: msg.cmd, from: "shell" },
+            window.location.origin
+          );
+          break;
+      }
+    });
+
+    // Draggable horizontal divider
+    (function () {
+      const div   = document.getElementById("div-h");
+      const left  = document.getElementById("pane-terminal");
+      const grid  = document.getElementById("main-grid");
+      let dragging = false, startX = 0, startFlex = 0;
+
+      div.addEventListener("mousedown", (e) => {
+        dragging = true;
+        startX = e.clientX;
+        startFlex = parseFloat(getComputedStyle(left).flexGrow) || 2;
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+      });
+
+      document.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX;
+        const totalW = grid.clientWidth;
+        const newFlex = Math.max(0.5, startFlex + dx / totalW * 3);
+        left.style.flex = newFlex;
+      });
+
+      document.addEventListener("mouseup", () => {
+        dragging = false;
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      });
+    })();
+
+    // Swap frame slot
+    const SWAP_SRCS = [
+      "about:blank",
+      "/frames/agent.html",
+      "/frames/terminal.html",
+    ];
+    let swapIdx = 0;
+    document.getElementById("swap-btn").addEventListener("click", () => {
+      swapIdx = (swapIdx + 1) % SWAP_SRCS.length;
+      document.getElementById("frame-extra").src = SWAP_SRCS[swapIdx];
+    });
+  </script>
+</body>
+</html>
