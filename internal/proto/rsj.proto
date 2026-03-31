@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package rsj;
+
+// Message definitions
+message JobState {
+    string job_id = 1;
+    string status = 2;
+    string start_time = 3;
+    string end_time = 4;
+    string user_id = 5;
+}
+
+message AuditLog {
+    string log_id = 1;
+    string action = 2;
+    string timestamp = 3;
+    string user_id = 4;
+    string details = 5;
+}
+
+message SystemState {
+    string state_id = 1;
+    string description = 2;
+    string last_updated = 3;
+}
+
+// Service definition
+service StatelessEngine {
+    rpc StartJob(JobState) returns (JobState);
+    rpc StopJob(JobState) returns (JobState);
+    rpc GetJobStatus(JobState) returns (JobState);
+    rpc LogAudit(AuditLog) returns (AuditLog);
+    rpc SyncSystemState(SystemState) returns (SystemState);
+} 
