@@ -3,7 +3,7 @@ module github.com/elazarl/goproxy
 go 1.23.0
 
 require (
-	github.com/coder/websocket v1.8.14
+	github.com/coder/websocket v1.8.15
 	github.com/stretchr/testify v1.11.1
 	golang.org/x/net v0.43.0
 )
